@@ -1,0 +1,130 @@
+# Isolated payment service stack: the application image + MongoDB + Kafka.
+# Kafka runs in KRaft mode (no ZooKeeper) as a single broker/controller.
+#
+# Required environment variables (no defaults on purpose, secrets are never committed):
+#   MONGO_PASSWORD, INTERNAL_API_KEY
+#
+# Optional:
+#   MONGO_USERNAME=root, PAYMENT_DB_NAME=paymentdb,
+#   PAYMENT_DB_PORT=27018, KAFKA_PORT=9092, PAYMENT_SERVICE_PORT=8083,
+#   KEYCLOAK_JWK_SET_URI=http://auth-service-keycloak:8080/realms/jacapp/protocol/openid-connect/certs,
+#   RANDOM_API_URL=https://www.random.org/...,
+#   ORDER_SERVICE_URL=http://order-app:8082
+#
+# The app joins the shared jacapp-network so it can reach order-app from the
+# full stack. This standalone file is for running paymentService in isolation;
+# for a complete end-to-end stack use payment-app from infra/docker-compose.yaml
+# instead. Container names are unique to this file, so a leftover standalone
+# stack does not block the full stack (but do not run both apps at once: they
+# would both register on the same network).
+#
+# Usage:
+#   MONGO_PASSWORD=... docker compose up --build -d
+#   docker compose down -v
+services:
+  mongo:
+    image: mongo:7
+    # Standalone stack: the names differ from infra/docker-compose.yaml so both
+    # files can be used without Docker refusing a duplicate container name.
+    container_name: payment-service-standalone-mongo
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USERNAME:-root}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?MONGO_PASSWORD_is_required}
+      MONGO_INITDB_DATABASE: ${PAYMENT_DB_NAME:-paymentdb}
+    ports:
+      # 27018 on the host to avoid a clash with a local MongoDB (27017)
+      - "${PAYMENT_DB_PORT:-27018}:27017"
+    volumes:
+      - payment_db_data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.adminCommand(\"ping\")' --username $$MONGO_INITDB_ROOT_USERNAME --password $$MONGO_INITDB_ROOT_PASSWORD --authenticationDatabase admin || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - payment-service-network
+
+  kafka:
+    image: apache/kafka:4.0.0
+    container_name: payment-service-kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      # INTERNAL for containers, EXTERNAL for tools running on the host
+      KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    ports:
+      - "${KAFKA_PORT:-9092}:9092"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - payment-service-network
+
+  app:
+    build: .
+    container_name: payment-service-standalone-app
+    depends_on:
+      mongo:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    ports:
+      - "${PAYMENT_SERVICE_PORT:-8083}:8083"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      # Credentials are passed separately and percent-encoded in Java: a raw
+      # password in MONGODB_URI would break on @ : / or % characters.
+      - MONGODB_HOST=mongo
+      - MONGODB_PORT=27017
+      - MONGODB_USERNAME=${MONGO_USERNAME:-root}
+      - MONGODB_PASSWORD=${MONGO_PASSWORD:?MONGO_PASSWORD_is_required}
+      - MONGODB_DATABASE=${PAYMENT_DB_NAME:-paymentdb}
+      - MONGODB_AUTH_DATABASE=admin
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - KEYCLOAK_JWK_SET_URI=${KEYCLOAK_JWK_SET_URI:-http://auth-service-keycloak:8080/realms/jacapp/protocol/openid-connect/certs}
+      # Must match the issuer Keycloak puts into tokens (KC_HOSTNAME in the
+      # Keycloak stack; the full-stack default is the gateway URL).
+      - JWT_ISSUER_URI=${JWT_ISSUER_URI:-http://localhost:8080/realms/jacapp}
+      - JWT_AUDIENCE=${JWT_AUDIENCE:-jacapp-api}
+      - RANDOM_API_URL=${RANDOM_API_URL:-https://www.random.org/integers/?num=1&min=1&max=100&col=1&base=10&format=plain&rnd=new}
+      - ORDER_SERVICE_URL=${ORDER_SERVICE_URL:-http://order-app:8082}
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY:?INTERNAL_API_KEY_is_required}
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://localhost:8083/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    networks:
+      - payment-service-network
+      - jacapp-network
+
+networks:
+  # Internal network of this stack: only the app talks to MongoDB and Kafka
+  payment-service-network:
+    driver: bridge
+  # Shared network of the whole system. The same network key and name are used by
+  # infra/docker-compose.yaml, so both files reuse one network (created by
+  # whichever stack starts first).
+  jacapp-network:
+    name: jacapp-network
+    driver: bridge
+
+volumes:
+  payment_db_data:
+  kafka_data:

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xmlns:mongodb="http://www.liquibase.org/xml/ns/mongodb"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.24.xsd
+        http://www.liquibase.org/xml/ns/mongodb
+        http://www.liquibase.org/xml/ns/mongodb/liquibase-mongodb-latest.xsd">
+    <changeSet id="003-payment-uniqueness" author="paymentService">
+        <!-- One payment per order. The old non-unique index has the same key
+             pattern, so it is dropped first; MongoDB rejects two indexes with
+             identical keys even when their options differ. -->
+        <mongodb:dropIndex collectionName="payments">
+            <mongodb:keys>{"order_id": 1}</mongodb:keys>
+        </mongodb:dropIndex>
+        <mongodb:createIndex collectionName="payments">
+            <mongodb:keys>{"order_id": 1}</mongodb:keys>
+            <mongodb:options>{"name": "uq_payments_order_id", "unique": true}</mongodb:options>
+        </mongodb:createIndex>
+
+        <!-- Idempotency keys are scoped to a user. The partial filter keeps
+             payments without a key out of the unique index (a compound sparse
+             index would include them because user_id always exists). -->
+        <mongodb:createIndex collectionName="payments">
+            <mongodb:keys>{"user_id": 1, "idempotency_key": 1}</mongodb:keys>
+            <mongodb:options>{"name": "uq_payments_user_idempotency", "unique": true,
+                "partialFilterExpression": {"idempotency_key": {"$type": "string"}}}</mongodb:options>
+        </mongodb:createIndex>
+
+        <rollback>
+            <mongodb:dropIndex collectionName="payments">
+                <mongodb:keys>{"user_id": 1, "idempotency_key": 1}</mongodb:keys>
+            </mongodb:dropIndex>
+            <mongodb:dropIndex collectionName="payments">
+                <mongodb:keys>{"order_id": 1}</mongodb:keys>
+            </mongodb:dropIndex>
+            <mongodb:createIndex collectionName="payments">
+                <mongodb:keys>{"order_id": 1}</mongodb:keys>
+                <mongodb:options>{"name": "idx_payments_order_id"}</mongodb:options>
+            </mongodb:createIndex>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>
