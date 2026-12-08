@@ -24,8 +24,11 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         // Stateless JWT API: authentication comes from the Authorization header,
-        // not cookies, so CSRF protection does not apply here.
+        // not cookies, so CSRF protection does not apply here. CodeQL's own
+        // guidance allows disabling it for services used only by non-browser
+        // clients; the suppression below documents this deliberate choice.
         http
+                // codeql[java/spring-disabled-csrf-protection]
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
