@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xmlns:mongodb="http://www.liquibase.org/xml/ns/mongodb"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.24.xsd
+        http://www.liquibase.org/xml/ns/mongodb
+        http://www.liquibase.org/xml/ns/mongodb/liquibase-mongodb-latest.xsd">
+    <changeSet id="002-add-payments-indexes" author="paymentService">
+        <!-- Payments of one user, newest first: used by user searches and user totals. -->
+        <mongodb:createIndex collectionName="payments">
+            <mongodb:keys>{"user_id": 1, "timestamp": -1}</mongodb:keys>
+            <mongodb:options>{"name": "idx_payments_user_timestamp"}</mongodb:options>
+        </mongodb:createIndex>
+
+        <!-- Payments of one order. -->
+        <mongodb:createIndex collectionName="payments">
+            <mongodb:keys>{"order_id": 1}</mongodb:keys>
+            <mongodb:options>{"name": "idx_payments_order_id"}</mongodb:options>
+        </mongodb:createIndex>
+
+        <!-- Payments by status, newest first. -->
+        <mongodb:createIndex collectionName="payments">
+            <mongodb:keys>{"status": 1, "timestamp": -1}</mongodb:keys>
+            <mongodb:options>{"name": "idx_payments_status_timestamp"}</mongodb:options>
+        </mongodb:createIndex>
+
+        <!-- Date-range scans for the admin total across all users. -->
+        <mongodb:createIndex collectionName="payments">
+            <mongodb:keys>{"timestamp": -1}</mongodb:keys>
+            <mongodb:options>{"name": "idx_payments_timestamp"}</mongodb:options>
+        </mongodb:createIndex>
+
+        <rollback>
+            <mongodb:dropIndex collectionName="payments">
+                <mongodb:keys>{"user_id": 1, "timestamp": -1}</mongodb:keys>
+            </mongodb:dropIndex>
+            <mongodb:dropIndex collectionName="payments">
+                <mongodb:keys>{"order_id": 1}</mongodb:keys>
+            </mongodb:dropIndex>
+            <mongodb:dropIndex collectionName="payments">
+                <mongodb:keys>{"status": 1, "timestamp": -1}</mongodb:keys>
+            </mongodb:dropIndex>
+            <mongodb:dropIndex collectionName="payments">
+                <mongodb:keys>{"timestamp": -1}</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

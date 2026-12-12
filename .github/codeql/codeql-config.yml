@@ -1,0 +1,14 @@
+name: "paymentService CodeQL configuration"
+
+# paymentService is a stateless OAuth2 resource server: it does not use cookies
+# or server-side sessions, and clients authenticate with a bearer token in the
+# Authorization header. CSRF protection relies on credentials that a browser
+# attaches automatically, so it does not apply to this API.
+#
+# Enabling Spring Security's CSRF token flow would require every existing client
+# (orderService, Swagger, tests) to obtain and send a token for POST requests,
+# which would break the current API contract. The query is therefore excluded as
+# a documented false positive; see SecurityConfig for the matching rationale.
+query-filters:
+  - exclude:
+      id: java/spring-disabled-csrf-protection
