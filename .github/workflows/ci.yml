@@ -90,7 +90,15 @@ jobs:
 
       # `verify` runs surefire (unit) and failsafe (integration) tests
       - name: Run unit and integration tests
-        run: ./mvnw -B -ntp verify
+        run: |
+          set -o pipefail
+          ./mvnw -B -ntp verify 2>&1 | tee maven-test.log
+
+      - name: Publish Maven failure details
+        if: failure()
+        run: |
+          message="$(tail -n 60 maven-test.log | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | tr '\n' ' ' | cut -c1-6000)"
+          echo "::error title=Maven failure::${message}"
 
       - name: Upload test reports
         if: always()
