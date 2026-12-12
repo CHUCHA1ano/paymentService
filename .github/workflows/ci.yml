@@ -138,6 +138,7 @@ jobs:
         with:
           languages: java-kotlin
           build-mode: manual
+          config-file: ./.github/codeql/codeql-config.yml
 
       - name: Make the Maven wrapper executable
         run: chmod +x mvnw
